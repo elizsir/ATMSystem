@@ -1,20 +1,17 @@
-﻿using Application.InputPorts;
+﻿using Application.Interfaces;
 using Application.Services;
-using Core.Ports.InputPorts;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Application;
 
 public static class ApplicationExtensions
 {
-    public static IServiceCollection AddApplicationServices(IServiceCollection services)
+    public static IServiceCollection AddApplicationServices(this IServiceCollection services)
     {
-        services.AddScoped<ISessionsInputPort, SessionsInputPort>();
-        services.AddScoped<IAccountsInputPort, AccountsInputPort>();
-        services.AddScoped<AccountService>();
-        services.AddScoped<AuthorizationService>();
-        services.AddScoped<OperationService>();
-        services.AddScoped<SessionService>();
+        services.AddScoped<ISessionsService, SessionService>();
+        services.AddScoped<IAccountsService, AccountService>();
+        services.AddScoped<IAuthorizationService,  AuthorizationService>();
+        services.AddScoped<IOperationService,  OperationService>();
 
         return services;
     }

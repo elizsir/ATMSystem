@@ -1,148 +1,97 @@
-﻿using Core.Accounts;
-using Core.Ports.Models;
-using Core.Ports.OutputPorts;
-using Core.Sessions;
-using Core.Transactions;
-using Core.Transactions.DepositTransactions;
-using Core.Transactions.WithdrawTransactions;
-using Core.UseCases;
+﻿using Application.Dto.Request;
+using Application.Dto.Response;
+using Application.Exceptions;
+using Application.Interfaces;
+using Core.Balances;
+using Core.Entities;
+using Core.Enums;
+using Core.Interfaces;
 
 namespace Application.Services;
 
-public class OperationService
+public class OperationService : IOperationService
 {
-    private readonly IAccountsOutputPort _accountsOutputPort;
-    private readonly ITransactionsOutputPort _transactionsOutputPort;
+    private readonly ITransactionsRepository _transactionsRepository;
+    private readonly IAccountsRepository _accountsRepository;
+    private readonly ISessionsService _sessionService;
 
-    public OperationService(IAccountsOutputPort accountsOutputPort, ITransactionsOutputPort transactionsOutputPort)
+    public OperationService(
+        ITransactionsRepository transactionsRepository, 
+        IAccountsRepository accountsRepository, ISessionsService sessionService)
     {
-        _accountsOutputPort = accountsOutputPort;
-        _transactionsOutputPort = transactionsOutputPort;
+        _transactionsRepository = transactionsRepository;
+        _accountsRepository = accountsRepository;
+        _sessionService = sessionService;
     }
 
-    public async Task<AccountsOperationResult> Deposit(AuthorizationResult authorizationResult, decimal amount)
+    public async Task<BalanceResponseDto> GetBalanceAsync(Guid accountId)
     {
-        if (authorizationResult is AuthorizationResult.Success(ISession session))
+        var account = await _accountsRepository.GetAccountAsync(accountId);
+        if (account is null)
         {
-            if (session is UserSession userSession)
-            {
-                AccountDTO? accountDTO = await _accountsOutputPort.FindAccount(userSession.AccountID);
-                if (accountDTO is null)
-                {
-                    return new AccountsOperationResult.AccountNotFoundError();
-                }
-                else
-                {
-                    var account = new Account(accountDTO.Id, accountDTO.Balance, accountDTO.Password);
+            throw new AccountNotFoundException();
+        }
 
-                    ITransaction transaction = new DepositTransactionBuilder()
-                        .WithAccount(account)
-                        .WithAmount(amount)
-                        .Build();
+        return new BalanceResponseDto
+        {
+            Balance = account.Balance.Value
+        };
+    }
 
-                    if (account.Deposit(transaction) is AccountsOperationResult.Success)
-                    {
-                        await _accountsOutputPort.UpdateBalance(account);
-                        await _transactionsOutputPort.AddLog(transaction);
-                        return new AccountsOperationResult.Success(transaction);
-                    }
-                    else
-                    {
-                        return new AccountsOperationResult.NegativeBalanceFailure();
-                    }
-                }
-            }
-            else
-            {
-                return new AccountsOperationResult.SessionStatusDoesNotAllowError();
-            }
+    public async Task<HistoryResponseDto> GetHistoryAsync(Guid accountId)
+    {
+        var account = await _accountsRepository.GetAccountAsync(accountId);
+        if (account is null)
+        {
+            throw new AccountNotFoundException();
+        }
+        
+        var transactions = await _transactionsRepository.GetHistoryAsync(account.Id);
+        var history = transactions.Select(t => new TransactionResponseDto
+        {
+            Amount = t.Amount.Value,
+            OperationType = t.Type.ToString(),
+            AccountId = t.AccountId
+        }).ToList();
+
+        return new HistoryResponseDto
+        {
+            Transactions = history
+        };
+    }
+
+    public async Task<AccountResponseDto> OperationAsync(Guid accountId, OperationRequestDto request)
+    {
+        var account = await _accountsRepository.GetAccountAsync(accountId);
+        if (account is null)
+        {
+            throw new AccountNotFoundException();
+        }
+
+        if (request.OperationType == OperationType.Deposit)
+        {
+            account.Deposit(new Balance(request.Amount));
+        }
+        else if (request.OperationType == OperationType.Withdraw)
+        {
+            account.Withdraw(new Balance(request.Amount));
         }
         else
         {
-            return new AccountsOperationResult.AuthorizationError();
+            throw new UnknownOperationType();
         }
-    }
 
-    public async Task<AccountsOperationResult> Withdraw(AuthorizationResult authorizationResult, decimal amount)
-    {
-        if (authorizationResult is AuthorizationResult.Success(ISession session))
-        {
-            if (session is UserSession userSession)
-            {
-                AccountDTO? accountDTO = await _accountsOutputPort.FindAccount(userSession.AccountID);
-                if (accountDTO is null)
-                {
-                    return new AccountsOperationResult.AccountNotFoundError();
-                }
-                else
-                {
-                    var account = new Account(accountDTO.Id, accountDTO.Balance, accountDTO.Password);
+        await _accountsRepository.UpdateBalanceAsync(account);
 
-                    ITransaction transaction = new WithdrawTransactionBuilder()
-                        .WithAccount(account)
-                        .WithAmount(amount)
-                        .Build();
+        var transaction = new Transaction(request.Amount, request.OperationType, account.Id);
 
-                    if (account.Withdraw(transaction) is AccountsOperationResult.Success)
-                    {
-                        await _accountsOutputPort.UpdateBalance(account);
-                        await _transactionsOutputPort.AddLog(transaction);
-                        return new AccountsOperationResult.Success(transaction);
-                    }
-                    else
-                    {
-                        return new AccountsOperationResult.NegativeBalanceFailure();
-                    }
-                }
-            }
-            else
-            {
-                return new AccountsOperationResult.SessionStatusDoesNotAllowError();
-            }
-        }
-        else
-        {
-            return new AccountsOperationResult.AuthorizationError();
-        }
-    }
+        await _transactionsRepository.AddTransactionAsync(transaction);
 
-    public async Task<GetBalanceResult> GetBalance(AuthorizationResult authorizationResult)
-    {
-        if (authorizationResult is AuthorizationResult.Success(ISession session))
+        return new AccountResponseDto
         {
-            if (session is UserSession userSession)
-            {
-                decimal result = await _accountsOutputPort.GetBalance(userSession.AccountID);
-                return new GetBalanceResult.Success(result);
-            }
-            else
-            {
-                return new GetBalanceResult.SessionStatusDoesNotAllowError();
-            }
-        }
-        else
-        {
-            return new GetBalanceResult.AuthorizationError();
-        }
-    }
-
-    public async Task<GetHistoryResult> GetHistory(AuthorizationResult authorizationResult)
-    {
-        if (authorizationResult is AuthorizationResult.Success(ISession session))
-        {
-            if (session is UserSession userSession)
-            {
-                IReadOnlyCollection<TransactionHistoryDTO> result = await _transactionsOutputPort.GetHistory(userSession.AccountID);
-                return new GetHistoryResult.Success(result);
-            }
-            else
-            {
-                return new GetHistoryResult.SessionStatusDoesNotAllowError();
-            }
-        }
-        else
-        {
-            return new GetHistoryResult.AuthorizationError();
-        }
+            Balance = account.Balance.Value,
+            Name = account.Name,
+            Id = account.Id
+        };
     }
 }

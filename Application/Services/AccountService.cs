@@ -1,37 +1,32 @@
-﻿using Core.Accounts;
-using Core.Ports.OutputPorts;
-using Core.Sessions;
-using Core.UseCases;
+﻿using Application.Dto.Request;
+using Application.Dto.Response;
+using Application.Interfaces;
+using Core.Entities;
+using Core.Interfaces;
 
 namespace Application.Services;
 
-public class AccountService
+public class AccountService : IAccountsService
 {
-    private readonly IAccountsOutputPort _accountsOutputPort;
+    private readonly IAccountsRepository _accountsRepository;
+    private readonly ISessionsService _sessionsService;
 
-    public AccountService(IAccountsOutputPort accountsOutputPort)
+    public AccountService(IAccountsRepository accountsRepository, ISessionsService sessionsService)
     {
-        _accountsOutputPort = accountsOutputPort;
+        _accountsRepository = accountsRepository;
+        _sessionsService = sessionsService;
     }
 
-    public async Task<AddAccountResult> AddAccount(AuthorizationResult authorizationResult, string password)
+    public async Task<AccountResponseDto> CreateAccountAsync(CreateAccountRequestDto createAccountRequestDto)
     {
-        if (authorizationResult is AuthorizationResult.Success(ISession session))
+        var account = await _accountsRepository.CreateAccountAsync(new Account(Guid.NewGuid(), 0, createAccountRequestDto.Name,
+            createAccountRequestDto.Password));
+
+        return new AccountResponseDto
         {
-            if (session is AdminSession adminSession)
-            {
-                var account = new Account(Guid.NewGuid(), 0, password);
-                await _accountsOutputPort.AddAccount(account);
-                return new AddAccountResult.Success(account.Id);
-            }
-            else
-            {
-                return new AddAccountResult.SessionStatusDoesNotAllowError();
-            }
-        }
-        else
-        {
-            return new AddAccountResult.AuthorizationError();
-        }
+            Balance = account.Balance.Value,
+            Name = account.Name,
+            Id = account.Id,
+        };
     }
 }

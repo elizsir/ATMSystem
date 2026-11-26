@@ -1,71 +1,40 @@
-﻿using Core.Accounts;
-using Core.Ports.Models;
-using Core.Ports.OutputPorts;
-using Core.Sessions;
-using Core.UseCases;
+﻿using Application.Exceptions;
+using Application.Interfaces;
+using Core.Entities;
+using Core.Interfaces;
 
 namespace Application.Services;
 
-public class AuthorizationService
+public class AuthorizationService : IAuthorizationService
 {
-    private readonly IAccountsOutputPort _accountsOutputPort;
-    private readonly IAdminsOutputPort _adminsOutputPort;
-    private readonly IUsersOutputPort _usersOutputPort;
+    private readonly IUserSessionsRepository _userSessionsRepo;
+    private readonly IAdminSessionsRepository _adminSessionsRepo;
 
-    public AuthorizationService(IAccountsOutputPort accountsOutputPort, IAdminsOutputPort adminsOutputPort, IUsersOutputPort usersOutputPort)
+    public AuthorizationService(
+        IUserSessionsRepository userSessionsRepo, 
+        IAdminSessionsRepository adminSessionsRepo)
     {
-        _accountsOutputPort = accountsOutputPort;
-        _adminsOutputPort = adminsOutputPort;
-        _usersOutputPort = usersOutputPort;
+        _userSessionsRepo = userSessionsRepo;
+        _adminSessionsRepo = adminSessionsRepo;
     }
 
-    public async Task<AuthorizationResult> Authorization(Guid sessionID)
+    public async Task<UserSession> AuthorizeUserAsync(Guid sessionId)
     {
-        UserSessionDTO? userSession = await _usersOutputPort.FindSession(sessionID);
+        var session = await _userSessionsRepo.GetSessionAsync(sessionId);
 
-        if (userSession is not null)
-        {
-            return await UserSessionAuthorization(new UserSession(userSession.SessionID, userSession.AccountID, userSession.Password));
-        }
+        if (session == null)
+            throw new SessionNotFoundException();
 
-        AdminSessionDTO? adminSession = await _adminsOutputPort.FindSession(sessionID);
-        if (adminSession is not null)
-        {
-            return await AdminSessionAuthorization(new AdminSession(adminSession.SessionID, adminSession.Password));
-        }
-
-        return new AuthorizationResult.SessionNotFoundError();
+        return session;
     }
 
-    private async Task<AuthorizationResult> UserSessionAuthorization(UserSession userSession)
+    public async Task<AdminSession> AuthorizeAdminAsync(Guid sessionId)
     {
-        AccountDTO? account = await _accountsOutputPort.FindAccount(userSession.AccountID);
-        if (account is not null)
-        {
-            if (userSession.IsPasswordRigth(new Account(account.Id, account.Balance, account.Password)))
-            {
-                return new AuthorizationResult.Success(userSession);
-            }
-            else
-            {
-                return new AuthorizationResult.WrongPasswordError();
-            }
-        }
-        else
-        {
-            return new AuthorizationResult.AccountNotFoundError();
-        }
-    }
+        var session = await _adminSessionsRepo.GetSessionAsync(sessionId);
 
-    private async Task<AuthorizationResult> AdminSessionAuthorization(AdminSession adminSession)
-    {
-        if (await adminSession.IsPasswordRight(_adminsOutputPort))
-        {
-            return new AuthorizationResult.Success(adminSession);
-        }
-        else
-        {
-            return new AuthorizationResult.WrongPasswordError();
-        }
+        if (session == null)
+            throw new SessionNotFoundException();
+
+        return session;
     }
 }

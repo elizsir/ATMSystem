@@ -1,9 +1,10 @@
-﻿using Application.Services;
-using Core.Accounts;
-using Core.Ports.Models;
-using Core.Ports.OutputPorts;
-using Core.Sessions;
-using Core.UseCases;
+﻿using Application.Dto.Request;
+using Application.Interfaces;
+using Application.Services;
+using Core.Entities;
+using Core.Enums;
+using Core.Exceptions;
+using Core.Interfaces;
 using NSubstitute;
 using Xunit;
 
@@ -11,103 +12,92 @@ namespace Tests;
 
 public class OperationTests
 {
-    private readonly IAccountsOutputPort _mockAccountsPort = Substitute.For<IAccountsOutputPort>();
-    private readonly ITransactionsOutputPort _mockTransactionsPort = Substitute.For<ITransactionsOutputPort>();
-    private readonly Guid _sessionID = Guid.NewGuid();
-    private readonly Guid _accountID = Guid.NewGuid();
+    private readonly IAccountsRepository _mockAccountsRepo = Substitute.For<IAccountsRepository>();
+    private readonly ITransactionsRepository _mockTransactionsRepo = Substitute.For<ITransactionsRepository>();
+    private readonly ISessionsService _mockSessionsService = Substitute.For<ISessionsService>();
+    
+    private readonly Guid _sessionId = Guid.NewGuid();
+    private readonly Guid _accountId = Guid.NewGuid();
 
     [Fact]
     public async Task Should_Deposit_Success()
     {
         // Arrange
-        var account = new Account(_accountID, 100, "1234");
-        var session = new UserSession(_sessionID, _accountID, "1234");
-        var authorizationResult = new AuthorizationResult.Success(session);
-        var service = new OperationService(_mockAccountsPort, _mockTransactionsPort);
+        var account = new Account(_accountId, 100, "Name", "1234");
+        var session = new UserSession(_sessionId, _accountId);
+        
+        var service = new OperationService(_mockTransactionsRepo, _mockAccountsRepo, _mockSessionsService);
+        
+        _mockSessionsService.GetUserSessionAsync(_sessionId).Returns(session);
+        _mockAccountsRepo.GetAccountAsync(_accountId).Returns(account);
+        _mockAccountsRepo.UpdateBalanceAsync(Arg.Any<Account>())!.Returns(Task.FromResult(account));
+
+        var request = new OperationRequestDto
+        {
+            Amount = 50,
+            OperationType = OperationType.Deposit
+        };
 
         // Act
-        _mockAccountsPort.FindAccount(account.Id).Returns(new AccountDTO()
-        {
-            Id = account.Id,
-            Balance = account.Balance.Value,
-            Password = account.GetPassword(),
-        });
-
-        Account? updatedAccount = null;
-        _mockAccountsPort.When(x => x.UpdateBalance(Arg.Any<Account>()))
-            .Do(call => updatedAccount = call.Arg<Account>());
-        _mockAccountsPort.UpdateBalance(Arg.Any<Account>()).Returns(Task.CompletedTask);
-
-        AccountsOperationResult depositResult = await service.Deposit(authorizationResult, 50);
-        _mockAccountsPort.GetBalance(_accountID)
-            .Returns(_ => updatedAccount?.Balance.Value ?? 100);
-        GetBalanceResult result = await service.GetBalance(authorizationResult);
+        var result = await service.OperationAsync(account.Id, request);
 
         // Assert
-        Assert.IsType<AccountsOperationResult.Success>(depositResult);
-        Assert.IsType<GetBalanceResult.Success>(result);
-        if (result is GetBalanceResult.Success success)
-        {
-            Assert.Equal(150, success.Balance);
-        }
+        Assert.NotNull(result);
+        Assert.Equal(150, result.Balance);
+        
+        await _mockTransactionsRepo.Received(1).AddTransactionAsync(Arg.Is<Transaction>(t => 
+            t.Amount.Value == 50 && t.Type == OperationType.Deposit));
     }
 
     [Fact]
     public async Task Should_Withdraw_Success()
     {
         // Arrange
-        var account = new Account(_accountID, 100, "1234");
-        var session = new UserSession(_sessionID, _accountID, "1234");
-        var authorizationResult = new AuthorizationResult.Success(session);
-        var service = new OperationService(_mockAccountsPort, _mockTransactionsPort);
+        var account = new Account(_accountId, 100, "Name", "1234");
+        var session = new UserSession(_sessionId, _accountId);
+        var service = new OperationService(_mockTransactionsRepo, _mockAccountsRepo, _mockSessionsService);
+
+        _mockSessionsService.GetUserSessionAsync(_sessionId).Returns(session);
+        _mockAccountsRepo.GetAccountAsync(_accountId).Returns(account);
+        _mockAccountsRepo.UpdateBalanceAsync(Arg.Any<Account>())!.Returns(Task.FromResult(account));
+
+        var request = new OperationRequestDto
+        {
+            Amount = 50,
+            OperationType = OperationType.Withdraw
+        };
 
         // Act
-        _mockAccountsPort.FindAccount(account.Id).Returns(new AccountDTO()
-        {
-            Id = account.Id,
-            Balance = account.Balance.Value,
-            Password = account.GetPassword(),
-        });
-
-        Account? updatedAccount = null;
-        _mockAccountsPort.When(x => x.UpdateBalance(Arg.Any<Account>()))
-            .Do(call => updatedAccount = call.Arg<Account>());
-        _mockAccountsPort.UpdateBalance(Arg.Any<Account>()).Returns(Task.CompletedTask);
-
-        AccountsOperationResult withdrawResult = await service.Withdraw(authorizationResult, 50);
-        _mockAccountsPort.GetBalance(_accountID)
-            .Returns(_ => updatedAccount?.Balance.Value ?? 100);
-        GetBalanceResult result = await service.GetBalance(authorizationResult);
+        var result = await service.OperationAsync(account.Id, request);
 
         // Assert
-        Assert.IsType<AccountsOperationResult.Success>(withdrawResult);
-        Assert.IsType<GetBalanceResult.Success>(result);
-        if (result is GetBalanceResult.Success success)
-        {
-            Assert.Equal(50, success.Balance);
-        }
+        Assert.NotNull(result);
+        Assert.Equal(50, result.Balance);
+        
+        await _mockTransactionsRepo.Received(1).AddTransactionAsync(Arg.Is<Transaction>(t => 
+            t.Amount.Value == 50 && t.Type == OperationType.Withdraw));
     }
 
     [Fact]
-    public async Task Should_Withdraw_Failure()
+    public async Task Should_Withdraw_Failure_When_InsufficientFunds()
     {
         // Arrange
-        var account = new Account(_accountID, 100, "1234");
-        var session = new UserSession(_sessionID, _accountID, "1234");
-        var authorizationResult = new AuthorizationResult.Success(session);
-        var service = new OperationService(_mockAccountsPort, _mockTransactionsPort);
+        var account = new Account(_accountId, 100, "Name", "1234");
+        var session = new UserSession(_sessionId, _accountId);
+        var service = new OperationService( _mockTransactionsRepo, _mockAccountsRepo,_mockSessionsService);
 
-        // Act
-        _mockAccountsPort.FindAccount(account.Id).Returns(new AccountDTO()
+        _mockSessionsService.GetUserSessionAsync(_sessionId).Returns(session);
+        _mockAccountsRepo.GetAccountAsync(_accountId).Returns(account);
+
+        var request = new OperationRequestDto
         {
-            Id = account.Id,
-            Balance = account.Balance.Value,
-            Password = account.GetPassword(),
-        });
-        _mockAccountsPort.UpdateBalance(account).Returns(Task.CompletedTask);
-        AccountsOperationResult withdrawResult = await service.Withdraw(authorizationResult, 200);
+            Amount = 200,
+            OperationType = OperationType.Withdraw
+        };
 
-        // Assert
-        Assert.IsType<AccountsOperationResult.NegativeBalanceFailure>(withdrawResult);
+        // Act & Assert
+        await Assert.ThrowsAsync<NegativeBalanceException>(() => 
+            service.OperationAsync(account.Id, request));
+        await _mockTransactionsRepo.DidNotReceive().AddTransactionAsync(Arg.Any<Transaction>());
     }
 }

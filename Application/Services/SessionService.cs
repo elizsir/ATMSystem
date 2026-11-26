@@ -1,32 +1,59 @@
-﻿using Core.Ports.OutputPorts;
-using Core.Sessions;
+﻿using Application.Dto.Request;
+using Application.Exceptions;
+using Application.Interfaces;
+using Core.Entities;
+using Core.Interfaces;
 
 namespace Application.Services;
 
-public class SessionService
+public class SessionService : ISessionsService
 {
-    private readonly IAdminsOutputPort _adminsOutputPort;
-    private readonly IUsersOutputPort _usersOutputPort;
+    private readonly IAdminSessionsRepository _adminSessionsRepo;
+    private readonly IUserSessionsRepository _userSessionsRepo;
+    private readonly IAccountsRepository _accountsRepo;
+    private readonly ISystemPasswordProvider _passwordProvider;
 
-    public SessionService(IAdminsOutputPort adminsOutputPort, IUsersOutputPort usersOutputPort)
+    public SessionService(
+        IAdminSessionsRepository adminSessionsRepo, 
+        IUserSessionsRepository userSessionsRepo,
+        IAccountsRepository accountsRepo,
+        ISystemPasswordProvider passwordProvider)
     {
-        _adminsOutputPort = adminsOutputPort;
-        _usersOutputPort = usersOutputPort;
+        _adminSessionsRepo = adminSessionsRepo;
+        _userSessionsRepo = userSessionsRepo;
+        _accountsRepo = accountsRepo;
+        _passwordProvider = passwordProvider;
     }
 
-    public async Task<Guid> CreateUserSession(Guid id, string password)
+    public async Task<Guid> CreateAdminSessionAsync(CreateAdminSessionRequestDto request)
     {
-        var session = new UserSession(Guid.NewGuid(), id, password);
-        await _usersOutputPort.AddUserSession(session);
+        if (request.Password != _passwordProvider.GetSystemPassword())
+            throw new UnauthorizedException();
 
-        return session.ID;
+        var session = new AdminSession(Guid.NewGuid());
+        await _adminSessionsRepo.CreateAdminSessionAsync(session);
+        
+        return session.Id;
     }
 
-    public async Task<Guid> CreateAdminSession(string password)
+    public async Task<Guid> CreateUserSessionAsync(CreateUserSessionRequestDto request)
     {
-        var session = new AdminSession(Guid.NewGuid(), password);
-        await _adminsOutputPort.AddAdminSession(session);
+        var account = await _accountsRepo.GetAccountAsync(request.AccountId);
+        
+        if (account == null)
+            throw new AccountNotFoundException();
 
-        return session.ID;
+        if (account.GetPassword() != request.Password)
+            throw new UnauthorizedException();
+        
+        var session = new UserSession(Guid.NewGuid(), account.Id);
+        await _userSessionsRepo.CreateUserSessionAsync(session);
+
+        return session.Id;
+    }
+
+    public async Task<UserSession?> GetUserSessionAsync(Guid id)
+    {
+        return await _userSessionsRepo.GetSessionAsync(id);
     }
 }
